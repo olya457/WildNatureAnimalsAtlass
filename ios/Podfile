@@ -1,4 +1,6 @@
 # Resolve react_native_pods.rb with node to allow for hoisting
+require 'fileutils'
+
 require Pod::Executable.execute_command('node', ['-p',
   'require.resolve(
     "react-native/scripts/react_native_pods.rb",
@@ -31,5 +33,38 @@ target 'WildNatureAnimalsAtlass' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # Work around fmt 11.0.2 failing to compile with newer Apple Clang when
+    # React Native's podspec asks CocoaPods to build it as C++20.
+    installer.pods_project.targets.each do |target|
+      next unless target.name == 'fmt'
+
+      target.build_configurations.each do |build_config|
+        build_config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+      end
+    end
+
+    fmt_base_header = File.join(installer.sandbox.root, 'fmt', 'include', 'fmt', 'base.h')
+    if File.exist?(fmt_base_header)
+      fmt_base_contents = File.read(fmt_base_header)
+      patched_fmt_base_contents = fmt_base_contents.gsub(
+        '#  define FMT_USE_CONSTEVAL 1',
+        '#  define FMT_USE_CONSTEVAL 0'
+      )
+
+      if patched_fmt_base_contents != fmt_base_contents
+        File.chmod(0o644, fmt_base_header)
+        File.write(fmt_base_header, patched_fmt_base_contents)
+      end
+    end
+
+    glog_modulemap = File.join(installer.sandbox.root, 'Target Support Files', 'glog', 'glog.modulemap')
+    glog_public_modulemap = File.join(installer.sandbox.root, 'Headers', 'Public', 'glog', 'glog.modulemap')
+    if File.exist?(glog_modulemap)
+      FileUtils.mkdir_p(File.dirname(glog_public_modulemap))
+      unless File.exist?(glog_public_modulemap) && File.read(glog_public_modulemap) == File.read(glog_modulemap)
+        FileUtils.cp(glog_modulemap, glog_public_modulemap)
+      end
+    end
   end
 end
